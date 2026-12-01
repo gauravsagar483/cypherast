@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Renderer keeps parentheses that the parser needs to rebuild the same AST.
+  `n.a = 1 AND (n.b = 2 OR n.c = 3)` no longer renders as `n.a = 1 AND n.b = 2 OR n.c = 3`
+  (which re-parses as `(n.a = 1 AND n.b = 2) OR n.c = 3`). Same for `NOT (… OR …)`,
+  the `AND ($t IS NULL OR …)` optional-parameter shape, and arithmetic / `^`
+  where a looser or same-precedence operand would regroup. ([#2](https://github.com/gauravsagar483/cypherast/issues/2))
+
 ## [0.1.12] - 2026-08-18
 
 ### Fixed

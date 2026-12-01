@@ -5,6 +5,36 @@ from __future__ import annotations
 from cypherast import ast as a
 from cypherast.errors import CompatibilityError
 
+# Higher binds tighter. Matches ``Parser.parse_or`` … ``parse_unary``.
+# Unlisted nodes are primaries and never need parentheses.
+_PREC: dict[type[a.AstNode], int] = {
+    a.Or: 1,
+    a.Xor: 2,
+    a.And: 3,
+    a.Not: 4,
+    a.EQ: 5,
+    a.NEQ: 5,
+    a.LT: 5,
+    a.LTE: 5,
+    a.GT: 5,
+    a.GTE: 5,
+    a.RegexMatch: 5,
+    a.StartsWith: 5,
+    a.EndsWith: 5,
+    a.Contains: 5,
+    a.In: 5,
+    a.IsNull: 5,
+    a.Add: 6,
+    a.Sub: 6,
+    a.Mul: 7,
+    a.Div: 7,
+    a.Mod: 7,
+    a.Pow: 8,
+    a.Neg: 9,
+}
+# ``^`` and prefix ``NOT`` / ``-`` recurse on the right. Everything else is left-assoc.
+_RIGHT_ASSOC = frozenset({a.Pow, a.Not, a.Neg})
+
 
 class Renderer:
     """Base renderer. Dialects subclass and override unsupported nodes."""
@@ -477,8 +507,29 @@ class Renderer:
                 parts.append(str(e))
         return f"{self.dispatch(node.this)}{{{', '.join(parts)}}}"
 
+    def _needs_paren(self, child: a.AstNode, parent: a.AstNode, *, side: str) -> bool:
+        """True when ``child`` would re-parse under a different parent without parens."""
+        child_prec = _PREC.get(type(child))
+        parent_prec = _PREC.get(type(parent))
+        if child_prec is None or parent_prec is None or child_prec > parent_prec:
+            return False
+        if child_prec < parent_prec:
+            return True
+        # Same precedence: parenthesize the side associativity would regroup.
+        if type(parent) in _RIGHT_ASSOC:
+            return side == "left"
+        return side == "right"
+
+    def _operand(self, child: a.AstNode, parent: a.AstNode, *, side: str) -> str:
+        text = self.dispatch(child)
+        if self._needs_paren(child, parent, side=side):
+            return f"({text})"
+        return text
+
     def _bin(self, node: a.Binary, op: str) -> str:
-        return f"{self.dispatch(node.this)} {op} {self.dispatch(node.expression)}"
+        left = self._operand(node.this, node, side="left")
+        right = self._operand(node.expression, node, side="right")
+        return f"{left} {op} {right}"
 
     def render_Add(self, node: a.Add) -> str:
         return self._bin(node, "+")
@@ -541,13 +592,13 @@ class Renderer:
         return self._bin(node, "=~")
 
     def render_Not(self, node: a.Not) -> str:
-        return f"NOT {self.dispatch(node.this)}"
+        return f"NOT {self._operand(node.this, node, side='right')}"
 
     def render_Neg(self, node: a.Neg) -> str:
-        return f"-{self.dispatch(node.this)}"
+        return f"-{self._operand(node.this, node, side='right')}"
 
     def render_IsNull(self, node: a.IsNull) -> str:
-        return f"{self.dispatch(node.this)} IS{' NOT' if node.not_ else ''} NULL"
+        return f"{self._operand(node.this, node, side='left')} IS{' NOT' if node.not_ else ''} NULL"
 
     def render_FunctionCall(self, node: a.FunctionCall) -> str:
         distinct = "DISTINCT " if node.distinct else ""
